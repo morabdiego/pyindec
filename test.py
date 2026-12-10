@@ -1,4 +1,4 @@
-"""Script de prueba en vivo contra la API del INDEC usando INDEC_API_TOKEN / API_KEY de .env."""
+"""Prueba en vivo contra la API del INDEC usando TOKEN / INDEC_API_TOKEN de .env."""
 
 from __future__ import annotations
 
@@ -12,25 +12,51 @@ def main() -> None:
     pd.set_option("display.width", 120)
 
     with IndecClient() as client:
-        print("Endpoints disponibles:")
-        print(list_endpoints()[["metodo", "endpoint"]].to_string(index=False))
+        print("1. Catálogo offline (método y frecuencia):")
+        print(list_endpoints()[["metodo", "frecuencia", "endpoint"]].to_string(index=False))
 
-        print("\nIPC nacional (muestra 5 filas desde 2024):")
-        df_ipc = client.get.ipc(anio="gte.2024", limit=5)
-        print(df_ipc[["periodo", "region", "descripcion", "valor"]])
+        print("\n2. Mensual >1000 filas con all_pages=True — EMAE completo:")
+        df_emae = client.get_emae(all_pages=True)
+        print(f"   EMAE filas={len(df_emae)} | rango={df_emae['periodo'].min()}..{df_emae['periodo'].max()}")
 
-        print("\nPobreza EPH (muestra 5 filas):")
-        df_pobreza = client.get.pobreza(anio="gte.2023", limit=5)
-        print(df_pobreza[["periodo", "area_geografica_nom", "tasa_pobreza_personas"]])
+        print("\n3. Conteo previo + mensual >1000 filas con select y all_pages=True — IPC 2025-01:")
+        total_ipc_2025 = client.count("ipc", anio=2025)
+        df_ipc_mes = client.get_ipc(
+            select=["periodo", "region", "descripcion", "valor"],
+            anio=2025,
+            mes=1,
+            all_pages=True,
+        )
+        print(
+            f"   IPC anio=2025 total={total_ipc_2025} | 2025-01 filas={len(df_ipc_mes)} "
+            f"| cols={list(df_ipc_mes.columns)}"
+        )
 
-        print("\nExportaciones 2024 (normalización de 'anio' -> 'Anio'):")
-        df_expo = client.get.exportaciones(anio=2024, limit=5)
-        print(df_expo[["Periodo", "pais_cod", "rubro_cod", "valor_FOB"]])
+        print("\n4. Mensual con limit > 1000 (paginación parcial) — IPC 2025 limit=1500:")
+        df_ipc_1500 = client.get_ipc(anio=2025, limit=1500)
+        print(f"   IPC 2025 limit=1500 -> filas={len(df_ipc_1500)}")
 
+        print("\n5. Mensual con normalización de mayúsculas — Exportaciones 2025-01 (all_pages=True):")
+        df_expo = client.get_exportaciones(anio=2025, mes=1, all_pages=True)
+        print(f"   Exportaciones 2025-01 filas={len(df_expo)} | valor_FOB total={df_expo['valor_FOB'].sum():,.0f}")
+
+        print("\n6. Semestral, trimestral, anual y referencia:")
+        df_pob = client.get_pobreza()
+        df_mt = client.get_mercado_trabajo()
+        df_cc = client.get_canasta_crianza()
+        df_pob_nac = client.get_poblacion_nacional(fecha=2025)
+        df_nom = client.get_comex_nomenclaturas(nombre_columna="rubro_cod")
+        print(f"   Pobreza (semestral): {len(df_pob)} filas ({df_pob['periodo'].min()}..{df_pob['periodo'].max()})")
+        print(f"   Mercado trabajo (trimestral): {len(df_mt)} filas ({df_mt['periodo'].min()}..{df_mt['periodo'].max()})")
+        print(f"   Canasta crianza (mensual): {len(df_cc)} filas ({df_cc['Periodo'].min()}..{df_cc['Periodo'].max()})")
+        print(f"   Población nacional 2025 (anual): {len(df_pob_nac)} filas")
+        print(f"   Comex nomenclaturas rubro_cod (referencia): {len(df_nom)} filas")
+
+        print("\n7. Error PostgREST esperado (columna inexistente):")
         try:
-            client.get.ipc(columna_inexistente=123, limit=1)
+            client.get_ipc(columna_inexistente=123, limit=1)
         except IndecAPIError as err:
-            print(f"\nError esperado capturado (HTTP {err.status_code}): {err.message}")
+            print(f"   Capturado HTTP {err.status_code} ({err.code}): {err.message}")
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ from .catalog import ENDPOINTS, EndpointInfo, list_endpoints
 from .client import IndecClient
 from .exceptions import IndecAPIError, IndecAuthError, IndecError
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 __all__ = [
     "ENDPOINTS",
     "EndpointInfo",

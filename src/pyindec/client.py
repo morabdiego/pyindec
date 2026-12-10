@@ -18,7 +18,7 @@ from .exceptions import IndecAPIError, IndecAuthError
 
 DEFAULT_BASE_URL = "https://api.indec.gob.ar/v1"
 MAX_PAGE_SIZE = 1000
-_TOKEN_ENV_VARS = ("INDEC_API_TOKEN", "API_KEY")
+_TOKEN_ENV_VARS = ("INDEC_API_TOKEN", "INDEC_TOKEN", "API_KEY", "TOKEN")
 _POSTGREST_OPS = frozenset({"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "in", "is"})
 _RANGE_RE = re.compile(r"^(?:(?:items|rows)\s+)?(?:(\d+)-(\d+)|\*)/(\d+|\*)$")
 
@@ -64,6 +64,17 @@ def _parse_total_count(content_range: str | None) -> int | None:
     return int(total) if total and total != "*" else None
 
 
+def _normalize_select(
+    select: str | Iterable[str] | None,
+    col_map: dict[str, str],
+) -> str | None:
+    if select is None:
+        return None
+    raw_items = select.split(",") if isinstance(select, str) else select
+    cols = [col_map.get(c.strip().lower(), c.strip()) for c in raw_items if str(c).strip()]
+    return ",".join(dict.fromkeys(cols)) if cols else None
+
+
 def _build_params(
     endpoint_info: EndpointInfo | None,
     filters: dict[str, Any],
@@ -71,9 +82,13 @@ def _build_params(
     limit: int,
     offset: int,
     paginate: bool,
+    select: str | Iterable[str] | None = None,
 ) -> list[tuple[str, str]]:
     col_map = {c.lower(): c for c in endpoint_info.columns} if endpoint_info else {}
-    params: list[tuple[str, str]] = [("limit", str(limit)), ("offset", str(offset))]
+    params: list[tuple[str, str]] = []
+    if sel := _normalize_select(select, col_map):
+        params.append(("select", sel))
+    params.extend([("limit", str(limit)), ("offset", str(offset))])
     if paginate and endpoint_info and endpoint_info.pagination_key:
         params.append(("order", ",".join(endpoint_info.pagination_key)))
     for col, val in filters.items():
@@ -87,7 +102,8 @@ class IndecClient:
     """Cliente simple para la API del INDEC que devuelve DataFrames de pandas.
 
     Encapsula autenticación JWT, reintentos HTTP, normalización de mayúsculas en
-    columnas y paginación determinística de PostgREST.
+    columnas y paginación determinística de PostgREST (superando el límite de
+    1.000 filas por request cuando se pide ``all_pages=True`` o ``limit > 1000``).
     """
 
     def __init__(
@@ -111,7 +127,6 @@ class IndecClient:
         self.timeout: float = timeout
         self._owns_session = session is None
         self._session = session or requests.Session()
-        self.get = _EndpointGetter(self)
 
         if self._owns_session and max_retries > 0:
             retry = Retry(
@@ -139,24 +154,45 @@ class IndecClient:
         """Lista los 19 endpoints oficiales disponibles."""
         return list_endpoints()
 
-    def _fetch(
+    def count(self, endpoint: str, **filters: Any) -> int:
+        """Devuelve la cantidad total de filas que cumplen el filtro sin descargar la tabla."""
+        info = resolve_endpoint(endpoint)
+        path = info.path if info else f"/{endpoint.strip().lstrip('/')}"
+        params = _build_params(info, filters, limit=1, offset=0, paginate=False)
+        rows, total = self._request_page(path, params=params, exact_count=True)
+        return total if total is not None else len(rows)
+
+    def get(
         self,
         endpoint: str,
         *,
-        limit: int | None = None,
+        select: str | Iterable[str] | None = None,
+        limit: int | None = MAX_PAGE_SIZE,
         offset: int = 0,
+        all_pages: bool = False,
         **filters: Any,
     ) -> pd.DataFrame:
+        """Consulta un endpoint del INDEC y devuelve un ``DataFrame``.
+
+        - Por defecto trae hasta 1.000 filas (1 request) para evitar descargas
+          accidentales en tablas de cientos de miles de registros.
+        - Si pasás ``all_pages=True`` (o ``limit=None``), pagina automáticamente
+          todas las filas que coincidan usando la clave de paginación oficial.
+        - Si pasás ``limit > 1000``, pagina automáticamente en bloques de 1.000
+          hasta completar la cantidad pedida.
+        - Con ``select`` podés pedir solo las columnas necesarias al servidor.
+        """
         if offset < 0:
             raise ValueError(f"'offset' no puede ser negativo ({offset}).")
-        if limit is not None and not (1 <= limit <= MAX_PAGE_SIZE):
-            raise ValueError(f"'limit' debe estar entre 1 y {MAX_PAGE_SIZE} ({limit}).")
+        if not all_pages and limit is not None and limit < 1:
+            raise ValueError(f"'limit' debe ser mayor o igual a 1 ({limit}).")
 
         info = resolve_endpoint(endpoint)
         path = info.path if info else f"/{endpoint.strip().lstrip('/')}"
+        target = None if (all_pages or limit is None) else limit
 
-        if limit is not None:
-            params = _build_params(info, filters, limit=limit, offset=offset, paginate=False)
+        if target is not None and target <= MAX_PAGE_SIZE:
+            params = _build_params(info, filters, limit=target, offset=offset, paginate=False, select=select)
             rows, _ = self._request_page(path, params=params, exact_count=False)
             return pd.DataFrame(rows)
 
@@ -165,16 +201,78 @@ class IndecClient:
         total: int | None = None
         first = True
         while True:
-            params = _build_params(info, filters, limit=MAX_PAGE_SIZE, offset=current_offset, paginate=True)
+            remaining = None if target is None else target - len(all_rows)
+            if remaining is not None and remaining <= 0:
+                break
+            chunk = MAX_PAGE_SIZE if remaining is None else min(MAX_PAGE_SIZE, remaining)
+            params = _build_params(info, filters, limit=chunk, offset=current_offset, paginate=True, select=select)
             rows, page_total = self._request_page(path, params=params, exact_count=first)
             first = False
             if page_total is not None:
                 total = page_total
             all_rows.extend(rows)
-            if len(rows) < MAX_PAGE_SIZE or (total is not None and current_offset + len(rows) >= total):
+            if len(rows) < chunk or (total is not None and current_offset + len(rows) >= total):
                 break
             current_offset += len(rows)
         return pd.DataFrame(all_rows)
+
+    # Métodos cortos para los 19 endpoints oficiales
+    def get_ipi_manufacturero(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("ipi_manufacturero", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_ipi_minero(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("ipi_minero", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_poblacion_departamento(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("estimaciones_poblacion_departamento_2022_2035", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_poblacion_jurisdiccion(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("proyecciones_poblacion_jurisdiccion_2022_2040", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_poblacion_nacional(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("proyecciones_poblacion_nacional_2022_2040", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_ipc(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("ipc_nacional", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_canastas_cba_cbt(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("valorizacion_canastas_cba_cbt", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_salarios(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("indice_salarios", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_icc(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("icc_precios_construccion", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_obras_publicas(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("redeterminacion_precios_contratos_obras_publicas", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_sipm(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("sipm_precios_mayoristas", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_emae(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("estimador-mensual-de-actividad-economica-nivel-general", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_emae_sectores(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("estimador-mensual-de-actividad-economica-sectores", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_pobreza(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("pobreza_eph", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_mercado_trabajo(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("mercado_trabajo_eph", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_canasta_crianza(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("canasta-crianza", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_comex_nomenclaturas(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("comercio_exterior_nomenclaturas", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_exportaciones(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("comercio_exterior_exportacion_bienes", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_importaciones(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("comercio_exterior_importacion_bienes", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
 
     def _request_page(
         self,
@@ -185,12 +283,12 @@ class IndecClient:
     ) -> tuple[list[dict[str, Any]], int | None]:
         if not self.token:
             raise IndecAuthError(
-                "No se configuró un token JWT. Páselo como IndecClient(token='...') o defina INDEC_API_TOKEN."
+                "No se configuró un token JWT. Páselo como IndecClient(token='...') o defina INDEC_API_TOKEN / TOKEN."
             )
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
-            "User-Agent": "pyindec/0.2.0",
+            "User-Agent": "pyindec/0.2.1",
         }
         if exact_count:
             headers["Prefer"] = "count=exact"
@@ -225,84 +323,3 @@ class IndecClient:
         if resp.status_code == 401:
             raise IndecAuthError(msg)
         raise IndecAPIError(msg, status_code=resp.status_code, code=code, details=details, hint=hint)
-
-
-class _EndpointGetter:
-    """Interfaz invocable ``client.get(...)`` con atajos cortos ``client.get.<endpoint>(...)``."""
-
-    __slots__ = ("_client",)
-
-    def __init__(self, client: IndecClient) -> None:
-        self._client = client
-
-    def __call__(
-        self,
-        endpoint: str,
-        *,
-        limit: int | None = None,
-        offset: int = 0,
-        **filters: Any,
-    ) -> pd.DataFrame:
-        """Consulta un endpoint del INDEC por nombre/alias y devuelve un ``DataFrame``.
-
-        Si ``limit`` es ``None`` (por defecto), pagina automáticamente todas las
-        filas que coincidan. Si se indica ``limit`` (1..1000), trae una página.
-        """
-        return self._client._fetch(endpoint, limit=limit, offset=offset, **filters)
-
-    def ipi_manufacturero(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("ipi_manufacturero", limit=limit, offset=offset, **filters)
-
-    def ipi_minero(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("ipi_minero", limit=limit, offset=offset, **filters)
-
-    def poblacion_departamento(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("estimaciones_poblacion_departamento_2022_2035", limit=limit, offset=offset, **filters)
-
-    def poblacion_jurisdiccion(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("proyecciones_poblacion_jurisdiccion_2022_2040", limit=limit, offset=offset, **filters)
-
-    def poblacion_nacional(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("proyecciones_poblacion_nacional_2022_2040", limit=limit, offset=offset, **filters)
-
-    def ipc(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("ipc_nacional", limit=limit, offset=offset, **filters)
-
-    def canastas_cba_cbt(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("valorizacion_canastas_cba_cbt", limit=limit, offset=offset, **filters)
-
-    def salarios(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("indice_salarios", limit=limit, offset=offset, **filters)
-
-    def icc(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("icc_precios_construccion", limit=limit, offset=offset, **filters)
-
-    def obras_publicas(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("redeterminacion_precios_contratos_obras_publicas", limit=limit, offset=offset, **filters)
-
-    def sipm(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("sipm_precios_mayoristas", limit=limit, offset=offset, **filters)
-
-    def emae(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("estimador-mensual-de-actividad-economica-nivel-general", limit=limit, offset=offset, **filters)
-
-    def emae_sectores(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("estimador-mensual-de-actividad-economica-sectores", limit=limit, offset=offset, **filters)
-
-    def pobreza(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("pobreza_eph", limit=limit, offset=offset, **filters)
-
-    def mercado_trabajo(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("mercado_trabajo_eph", limit=limit, offset=offset, **filters)
-
-    def canasta_crianza(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("canasta-crianza", limit=limit, offset=offset, **filters)
-
-    def comex_nomenclaturas(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("comercio_exterior_nomenclaturas", limit=limit, offset=offset, **filters)
-
-    def exportaciones(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("comercio_exterior_exportacion_bienes", limit=limit, offset=offset, **filters)
-
-    def importaciones(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
-        return self("comercio_exterior_importacion_bienes", limit=limit, offset=offset, **filters)

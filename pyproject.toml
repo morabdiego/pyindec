@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pyindec"
-version = "0.2.0"
+version = "0.2.1"
 description = "Cliente oficial-friendly en Python para el Catálogo API-INDEC (Instituto Nacional de Estadística y Censos de la República Argentina)"
 readme = "README.md"
 license = "MIT"
