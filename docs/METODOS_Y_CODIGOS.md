@@ -2,39 +2,39 @@
 
 Desarrollado por [@morabdiego](https://github.com/morabdiego) · Contacto: [morabdiego@gmail.com](mailto:morabdiego@gmail.com)
 
-Esta guía documenta cada uno de los **19 métodos** de `IndecClient`, las columnas por las que se puede filtrar, los **códigos y clasificadores internos que utiliza el INDEC** en cada base de datos y los enlaces oficiales a las metodologías y cuadros técnicos.
+Esta guía documenta cada uno de los **19 métodos cortos** de `client.get.<endpoint>(...)`, las columnas por las que se puede filtrar, los **códigos y clasificadores internos que utiliza el INDEC** en cada base de datos y los enlaces oficiales a las metodologías y cuadros técnicos.
 
 ---
 
 ## Cómo inspeccionar columnas y códigos desde Python
 
-Antes de consultar cualquier tabla, podés ver sus columnas, clave de paginación y enlace metodológico sin consumir red:
+Antes de consultar cualquier tabla, podés ver los 19 métodos, sus columnas y enlaces metodológicos sin consumir red:
 
 ```python
-from pyindec import list_endpoints, describe_endpoint
+from pyindec import ENDPOINTS, list_endpoints
 
-# Ver los 19 endpoints, sus alias y links de metodología
+# Ver los 19 métodos, endpoints, columnas y links de metodología
 df_catalogo = list_endpoints()
 
-# Ver las columnas y tipos de un endpoint específico
-df_cols = describe_endpoint("ipc")
+# Ver las columnas de un endpoint específico
+print(ENDPOINTS["ipc_nacional"].columns)
 ```
 
-Y para explorar qué valores únicos de códigos o clasificadores trae un endpoint desde la API:
+Y para explorar qué valores únicos de códigos o clasificadores trae un endpoint desde la API (filtrando luego en `pandas`):
 
 ```python
 from pyindec import IndecClient
 
 client = IndecClient()
-df = client.ipc(anio=2025, mes=1, select=["clasificador", "nivel", "codigo", "descripcion"], fetch_all=True)
-print(df.drop_duplicates())
+df = client.get.ipc(anio=2025, mes=1)
+print(df[["clasificador", "nivel", "codigo", "descripcion"]].drop_duplicates())
 ```
 
 ---
 
 ## 1. Precios de Consumo (IPC y Canastas CBA/CBT)
 
-### 1.1 `client.ipc(...)` / `client.ipc_nacional(...)`
+### 1.1 `client.get.ipc(...)`
 - **Endpoint:** `/v1/ipc_nacional` (desde diciembre 2016)
 - **Metodología INDEC N° 32:** [metodologia_ipc_nacional_2019.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_ipc_nacional_2019.pdf)
 - **Columnas:** `clasificador`, `nivel`, `codigo`, `descripcion`, `periodo` (`AAAAMM`), `anio`, `mes`, `indicador`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `region`, `unidad_de_medida`, `valor`, `observaciones`.
@@ -78,18 +78,17 @@ print(df.drop_duplicates())
 
 ```python
 # Ejemplo: inflación mensual Nivel General Nacional desde 2024
-df = client.ipc(
+df = client.get.ipc(
     region="Nacional",
     codigo="0",
     tipo_de_indicador="v_m",
-    anio=F.gte(2024),
-    order="periodo.asc",
-)
+    anio="gte.2024",
+).sort_values("periodo")
 ```
 
 ---
 
-### 1.2 `client.canastas_cba_cbt(...)` / `client.valorizacion_canastas_cba_cbt(...)`
+### 1.2 `client.get.canastas_cba_cbt(...)`
 - **Endpoint:** `/v1/valorizacion_canastas_cba_cbt` (Gran Buenos Aires, desde abril 2016)
 - **Metodología INDEC N° 22:** [EPH_metodologia_22_pobreza.pdf](https://www.indec.gob.ar/ftp/cuadros/sociedad/EPH_metodologia_22_pobreza.pdf)
 - **Columnas:** `clasificador`, `nivel`, `codigo`, `descripcion`, `periodo`, `anio`, `mes`, `indicador`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `region`, `unidad_de_medida`, `valor`, `observaciones`.
@@ -108,14 +107,14 @@ df = client.ipc(
 
 ```python
 # Ejemplo: valor en pesos de la CBT para un hogar tipo de 4 integrantes (CBT H2)
-df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=2025)
+df = client.get.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=2025)
 ```
 
 ---
 
 ## 2. Nivel de Actividad (EMAE) e Industria (IPI)
 
-### 2.1 `client.emae(...)` / `client.emae_nivel_general(...)`
+### 2.1 `client.get.emae(...)`
 - **Endpoint:** `/v1/estimador-mensual-de-actividad-economica-nivel-general` (desde enero 2004, base 2004=100)
 - **Metodología INDEC N° 20:** [metodologia_emae_ago_16.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_emae_ago_16.pdf)
 - **Columnas:** `periodo`, `anio`, `mes`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `valor`, `observaciones`.
@@ -125,7 +124,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ---
 
-### 2.2 `client.emae_sectores(...)`
+### 2.2 `client.get.emae_sectores(...)`
 - **Endpoint:** `/v1/estimador-mensual-de-actividad-economica-sectores` (desde enero 2004)
 - **Metodología INDEC N° 20:** [metodologia_emae_ago_16.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_emae_ago_16.pdf)
 - **Columnas:** `periodo`, `anio`, `mes`, `codigo`, `descripcion`, `tipo_de_indicador` (`"Índice base 2004=100"` o `"Variación porcentual interanual"`), `valor`, `observaciones`.
@@ -153,7 +152,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ---
 
-### 2.3 `client.ipi_manufacturero(...)`
+### 2.3 `client.get.ipi_manufacturero(...)`
 - **Endpoint:** `/v1/ipi_manufacturero` (desde enero 2016, base 2004=100)
 - **Metodología INDEC N° 31:** [metodologia_ipi_manufacturero_2019.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_ipi_manufacturero_2019.pdf)
 - **Columnas:** `periodo`, `anio`, `mes`, `indicador`, `cuadro_web`, `codigo_CLaNAE_2004`, `descripcion`, `serie`, `tipo_de_indicador`, `unidad_de_medida`, `valor`.
@@ -164,7 +163,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ---
 
-### 2.4 `client.ipi_minero(...)`
+### 2.4 `client.get.ipi_minero(...)`
 - **Endpoint:** `/v1/ipi_minero` (desde enero 2017, base 2016=100)
 - **Metodología INDEC N° 41:** [metodologia_ipi_minero.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_ipi_minero.pdf)
 - **Columnas:** `periodo`, `anio`, `mes`, `indicador`, `cuadro_web`, `codigo_ClaNAE_2010`, `codigo_CPC_2_1`, `serie`, `descripcion`, `tipo_de_indicador`, `unidad_de_medida`, `valor`.
@@ -177,7 +176,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ## 3. Precios de la Producción, Construcción, Obra Pública y Salarios
 
-### 3.1 `client.salarios(...)` / `client.indice_salarios(...)`
+### 3.1 `client.get.salarios(...)`
 - **Endpoint:** `/v1/indice_salarios` (desde noviembre 2015, base octubre 2016=100)
 - **Metodología INDEC N° 16:** [cvs_metodologia.pdf](https://www.indec.gob.ar/ftp/cuadros/sociedad/cvs_metodologia.pdf)
 - **Columnas:** `clasificador`, `nivel`, `codigo`, `descripcion`, `periodo`, `anio`, `mes`, `indicador`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `unidad_de_medida`, `valor`, `observaciones`.
@@ -198,7 +197,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ---
 
-### 3.2 `client.icc(...)` / `client.icc_precios_construccion(...)`
+### 3.2 `client.get.icc(...)`
 - **Endpoint:** `/v1/icc_precios_construccion` (GBA, base 1993=100, desde noviembre 2015)
 - **Metodología INDEC N° 9:** [metodologia_icc.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_icc.pdf)
 - **Columnas:** `indicador`, `codigo_apertura`, `codigo_CPC_1`, `clasificador`, `nivel`, `descripcion`, `periodo`, `anio`, `mes`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `region`, `unidad_de_medida`, `valor`, `observaciones`.
@@ -213,7 +212,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ---
 
-### 3.3 `client.sipm(...)` / `client.precios_mayoristas(...)` / `client.sipm_precios_mayoristas(...)`
+### 3.3 `client.get.sipm(...)`
 - **Endpoint:** `/v1/sipm_precios_mayoristas` (desde diciembre 2015, base 1993=100 / dic 2015=100)
 - **Metodología INDEC N° 8:** [metodologia1_8_sipm.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia1_8_sipm.pdf)
 - **Columnas:** `operativo`, `indicador`, `clasificador`, `nivel`, `codigo_apertura`, `descripcion`, `periodo`, `anio`, `mes`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `region`, `unidad_de_medida`, `valor`, `observaciones`.
@@ -227,7 +226,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ---
 
-### 3.4 `client.obras_publicas(...)` / `client.redeterminacion_precios_contratos_obras_publicas(...)`
+### 3.4 `client.get.obras_publicas(...)`
 - **Endpoint:** `/v1/redeterminacion_precios_contratos_obras_publicas` (desde diciembre 2015)
 - **Documentación oficial y cuadros:** [Portal INDEC - Redeterminación de precios (Decreto 1295/2002 y Decreto 634/2003)](https://www.indec.gob.ar/indec/web/Nivel4-Tema-3-5-112)
 - **Columnas:** `indicador`, `operativo` (`"ICC"` o `"IPIB"`), `inciso`, `descripcion_inciso`, `codigo_apertura`, `codigo_CPC_1`, `codigo_CIUU_3`, `clasificador`, `nivel`, `descripcion`, `origen`, `periodo`, `anio`, `mes`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `region`, `unidad_de_medida`, `valor`, `observaciones`.
@@ -237,7 +236,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ## 4. Condiciones de Vida, Pobreza y Mercado de Trabajo (EPH)
 
-### 4.1 `client.pobreza(...)` / `client.pobreza_eph(...)`
+### 4.1 `client.get.pobreza(...)`
 - **Endpoint:** `/v1/pobreza_eph` (frecuencia semestral desde 2° semestre 2016)
 - **Metodología e informes técnicos:** [metodologia_eph_continua.pdf](https://www.indec.gob.ar/ftp/cuadros/sociedad/metodologia_eph_continua.pdf) · [Informes y cuadros EPH](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-31-58) · [Diseño de registro y bases de microdatos EPH](https://www.indec.gob.ar/indec/web/Institucional-Indec-BasesDeDatos)
 - **Columnas y formato:**
@@ -248,7 +247,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ---
 
-### 4.2 `client.mercado_trabajo(...)` / `client.mercado_trabajo_eph(...)`
+### 4.2 `client.get.mercado_trabajo(...)`
 - **Endpoint:** `/v1/mercado_trabajo_eph` (frecuencia trimestral desde 2° trimestre 2016)
 - **Metodología e informes técnicos:** [metodologia_eph_continua.pdf](https://www.indec.gob.ar/ftp/cuadros/sociedad/metodologia_eph_continua.pdf) · [Informes EPH](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-31-58)
 - **Columnas y formato:**
@@ -259,7 +258,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 ---
 
-### 4.3 `client.canasta_crianza(...)`
+### 4.3 `client.get.canasta_crianza(...)`
 - **Endpoint:** `/v1/canasta-crianza` (GBA, frecuencia mensual desde enero 2020)
 - **Documentación oficial:** [Portal INDEC - Canasta de crianza](https://www.indec.gob.ar/indec/web/Nivel4-Tema-4-43-173)
 - **Columnas (valores expresados en pesos argentinos):**
@@ -275,7 +274,7 @@ df = client.canastas_cba_cbt(codigo="CBT H2", tipo_de_indicador="Hogar 2", anio=
 
 La API del INDEC provee un endpoint dedicado de nomenclaturas (`comercio_exterior_nomenclaturas`) con todos los códigos utilizados tanto en exportaciones como en importaciones.
 
-### 5.1 `client.comex_nomenclaturas(...)` / `client.comercio_exterior_nomenclaturas(...)`
+### 5.1 `client.get.comex_nomenclaturas(...)`
 - **Endpoint:** `/v1/comercio_exterior_nomenclaturas`
 - **Metodología INDEC N° 26:** [metodologia_comex.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_comex.pdf)
 - **Columnas:** `nombre_columna`, `codigo`, `codigo_descripcion`.
@@ -300,30 +299,30 @@ La API del INDEC provee un endpoint dedicado de nomenclaturas (`comercio_exterio
 
 ```python
 # Consultar desde Python el diccionario completo de subrubros o países:
-df_subrubros = client.comex_nomenclaturas(nombre_columna="subrubro_cod", fetch_all=True)
-df_paises = client.comex_nomenclaturas(nombre_columna="pais_cod", fetch_all=True)
+df_subrubros = client.get.comex_nomenclaturas(nombre_columna="subrubro_cod")
+df_paises = client.get.comex_nomenclaturas(nombre_columna="pais_cod")
 ```
 
 ---
 
-### 5.2 `client.exportaciones(...)` / `client.comercio_exterior_exportacion_bienes(...)`
+### 5.2 `client.get.exportaciones(...)`
 - **Endpoint:** `/v1/comercio_exterior_exportacion_bienes` (mensual desde enero 1986)
 - **Columnas:** `Anio`, `Mes`, `Periodo` (`AAAAMM`), `rubro_cod`, `subrubro_cod`, `pais_cod`, `valor_FOB` (USD), `Peso_Neto` (kg).
 
 ```python
 # Ejemplo: exportaciones de Manufacturas de Origen Agropecuario (rubro_cod="2") a Brasil ("BR") en 2025
-df = client.exportaciones(Anio=2025, rubro_cod="2", pais_cod="BR", fetch_all=True)
+df = client.get.exportaciones(anio=2025, rubro_cod="2", pais_cod="BR")
 ```
 
 ---
 
-### 5.3 `client.importaciones(...)` / `client.comercio_exterior_importacion_bienes(...)`
+### 5.3 `client.get.importaciones(...)`
 - **Endpoint:** `/v1/comercio_exterior_importacion_bienes` (mensual desde enero 1986)
 - **Columnas:** `Anio`, `Mes`, `Periodo` (`AAAAMM`), `uso_economico_cod`, `gce_cod`, `pais_cod`, `valor_CIF` (USD), `peso_neto` (kg).
 
 ```python
 # Ejemplo: importaciones de Bienes de Capital (uso_economico_cod="1") desde China ("CN") en 2025
-df = client.importaciones(Anio=2025, uso_economico_cod="1", pais_cod="CN", fetch_all=True)
+df = client.get.importaciones(anio=2025, uso_economico_cod="1", pais_cod="CN")
 ```
 
 ---
@@ -354,21 +353,21 @@ En los tres endpoints demográficos se utilizan los códigos geográficos oficia
 
 ---
 
-### 6.1 `client.poblacion_nacional(...)` / `client.proyecciones_poblacion_nacional_2022_2040(...)`
+### 6.1 `client.get.poblacion_nacional(...)`
 - **Endpoint:** `/v1/proyecciones_poblacion_nacional_2022_2040`
 - **Metodología:** [proyecciones_nacionales_2022_2040.pdf](https://www.indec.gob.ar/ftp/cuadros/publicaciones/proyecciones_nacionales_2022_2040.pdf)
 - **Columnas:** `edad` (años simples de `0` a `100`), `sexo_cod` (`"1"`, `"2"`), `sexo_nom`, `poblacion`, `fecha` (año numérico de `2022` a `2040`).
 
 ---
 
-### 6.2 `client.poblacion_jurisdiccion(...)` / `client.proyecciones_poblacion_jurisdiccion_2022_2040(...)`
+### 6.2 `client.get.poblacion_jurisdiccion(...)`
 - **Endpoint:** `/v1/proyecciones_poblacion_jurisdiccion_2022_2040`
 - **Metodología:** [proyecciones_jurisdicciones_2022_2040.pdf](https://www.indec.gob.ar/ftp/cuadros/publicaciones/proyecciones_jurisdicciones_2022_2040.pdf)
 - **Columnas:** `jurisdiccion_cod`, `jurisdiccion_nom`, `sexo_cod`, `sexo_nom`, `edad_cod` (grupos quinquenales: `"0"`, `"5"`, `"10"`, `"15"`, ..., `"95"`, `"100"`), `edad_nom` (`"0 a 4 años"`, ..., `"100 y más años"`), `poblacion`, `fecha` (string `"2022"` a `"2040"`).
 
 ---
 
-### 6.3 `client.poblacion_departamento(...)` / `client.estimaciones_poblacion_departamento_2022_2035(...)`
+### 6.3 `client.get.poblacion_departamento(...)`
 - **Endpoint:** `/v1/estimaciones_poblacion_departamento_2022_2035`
 - **Metodología:** [estimaciones_departamentos_2022_2035.pdf](https://www.indec.gob.ar/ftp/cuadros/publicaciones/estimaciones_departamentos_2022_2035.pdf)
 - **Columnas:** `jurisdiccion_cod` (2 dígitos), `jurisdiccion_nom`, `departamento_cod` (5 dígitos: 2 de provincia + 3 de departamento/partido/comuna), `departamento_nom`, `rmba` (`"1"` si pertenece a la Región Metropolitana de Buenos Aires, `"0"` en caso contrario), `sexo_cod`, `sexo_nom`, `poblacion`, `fecha` (string `"2022"` a `"2035"`).
@@ -377,7 +376,7 @@ En los tres endpoints demográficos se utilizan los códigos geográficos oficia
 
 ## 7. Signos convencionales del INDEC (`observaciones`)
 
-Cuando un dato numérico es `None` o tiene notas metodológicas, la columna `observaciones` utiliza los signos convencionales del INDEC (consultables con `pyindec.SIGNOS_CONVENCIONALES` o `pyindec.explain_sign(signo)`):
+Cuando un dato numérico es `None` o tiene notas metodológicas, la columna `observaciones` utiliza los signos convencionales del INDEC:
 
 | Signo | Significado oficial |
 |---|---|

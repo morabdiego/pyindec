@@ -1,10 +1,11 @@
-"""Cliente principal para el Catálogo API-INDEC."""
+"""Cliente minimalista para el Catálogo API-INDEC."""
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 import os
 from pathlib import Path
+import re
 from typing import Any
 
 import pandas as pd
@@ -12,27 +13,14 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-from .catalog import describe_endpoint, list_endpoints
-from .exceptions import (
-    IndecAPIError,
-    IndecAuthError,
-    IndecFilterError,
-    IndecNotFoundError,
-    IndecPermissionError,
-    IndecRateLimitError,
-)
-from .models import EndpointInfo, IndecResponse, parse_content_range
-from .query import FilterValue, QueryBuilder
+from .catalog import EndpointInfo, list_endpoints, resolve_endpoint
+from .exceptions import IndecAPIError, IndecAuthError
 
 DEFAULT_BASE_URL = "https://api.indec.gob.ar/v1"
-_TOKEN_ENV_VARS = ("INDEC_API_TOKEN", "INDEC_TOKEN", "INDEC_API_KEY", "API_KEY")
-_ERROR_MAP: dict[int, type[IndecAPIError]] = {
-    400: IndecFilterError,
-    401: IndecAuthError,
-    403: IndecPermissionError,
-    404: IndecNotFoundError,
-    429: IndecRateLimitError,
-}
+MAX_PAGE_SIZE = 1000
+_TOKEN_ENV_VARS = ("INDEC_API_TOKEN", "API_KEY")
+_POSTGREST_OPS = frozenset({"eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "in", "is"})
+_RANGE_RE = re.compile(r"^(?:(?:items|rows)\s+)?(?:(\d+)-(\d+)|\*)/(\d+|\*)$")
 
 
 def _load_dotenv_token(path: Path | None = None) -> str | None:
@@ -51,8 +39,56 @@ def _load_dotenv_token(path: Path | None = None) -> str | None:
     return None
 
 
+def _to_str(val: Any) -> str:
+    if isinstance(val, bool):
+        return "true" if val else "false"
+    return str(val)
+
+
+def _encode_filter(val: Any) -> str:
+    """Convierte un valor Python en expresión de filtro PostgREST."""
+    if isinstance(val, (list, tuple, set, frozenset)):
+        items = [_to_str(x) for x in val]
+        if not items:
+            raise ValueError("Un filtro de lista no puede estar vacío.")
+        return f"in.({','.join(items)})"
+    if isinstance(val, str) and "." in val and val.split(".", 1)[0] in _POSTGREST_OPS:
+        return val
+    return f"eq.{_to_str(val)}"
+
+
+def _parse_total_count(content_range: str | None) -> int | None:
+    if not content_range or not (m := _RANGE_RE.match(content_range.strip())):
+        return None
+    total = m.group(3)
+    return int(total) if total and total != "*" else None
+
+
+def _build_params(
+    endpoint_info: EndpointInfo | None,
+    filters: dict[str, Any],
+    *,
+    limit: int,
+    offset: int,
+    paginate: bool,
+) -> list[tuple[str, str]]:
+    col_map = {c.lower(): c for c in endpoint_info.columns} if endpoint_info else {}
+    params: list[tuple[str, str]] = [("limit", str(limit)), ("offset", str(offset))]
+    if paginate and endpoint_info and endpoint_info.pagination_key:
+        params.append(("order", ",".join(endpoint_info.pagination_key)))
+    for col, val in filters.items():
+        if val is not None:
+            norm_col = col_map.get(col.strip().lower(), col.strip())
+            params.append((norm_col, _encode_filter(val)))
+    return params
+
+
 class IndecClient:
-    """Cliente amigable para los 19 servicios de datos del Catálogo API-INDEC."""
+    """Cliente simple para la API del INDEC que devuelve DataFrames de pandas.
+
+    Encapsula autenticación JWT, reintentos HTTP, normalización de mayúsculas en
+    columnas y paginación determinística de PostgREST.
+    """
 
     def __init__(
         self,
@@ -75,13 +111,14 @@ class IndecClient:
         self.timeout: float = timeout
         self._owns_session = session is None
         self._session = session or requests.Session()
+        self.get = _EndpointGetter(self)
 
         if self._owns_session and max_retries > 0:
             retry = Retry(
                 total=max_retries,
                 backoff_factor=0.5,
                 status_forcelist=(429, 500, 502, 503, 504),
-                allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}),
+                allowed_methods=frozenset({"GET"}),
                 raise_on_status=False,
             )
             adapter = HTTPAdapter(max_retries=retry)
@@ -98,42 +135,84 @@ class IndecClient:
     def __exit__(self, *_: Any) -> None:
         self.close()
 
+    def endpoints(self) -> pd.DataFrame:
+        """Lista los 19 endpoints oficiales disponibles."""
+        return list_endpoints()
+
+    def _fetch(
+        self,
+        endpoint: str,
+        *,
+        limit: int | None = None,
+        offset: int = 0,
+        **filters: Any,
+    ) -> pd.DataFrame:
+        if offset < 0:
+            raise ValueError(f"'offset' no puede ser negativo ({offset}).")
+        if limit is not None and not (1 <= limit <= MAX_PAGE_SIZE):
+            raise ValueError(f"'limit' debe estar entre 1 y {MAX_PAGE_SIZE} ({limit}).")
+
+        info = resolve_endpoint(endpoint)
+        path = info.path if info else f"/{endpoint.strip().lstrip('/')}"
+
+        if limit is not None:
+            params = _build_params(info, filters, limit=limit, offset=offset, paginate=False)
+            rows, _ = self._request_page(path, params=params, exact_count=False)
+            return pd.DataFrame(rows)
+
+        all_rows: list[dict[str, Any]] = []
+        current_offset = offset
+        total: int | None = None
+        first = True
+        while True:
+            params = _build_params(info, filters, limit=MAX_PAGE_SIZE, offset=current_offset, paginate=True)
+            rows, page_total = self._request_page(path, params=params, exact_count=first)
+            first = False
+            if page_total is not None:
+                total = page_total
+            all_rows.extend(rows)
+            if len(rows) < MAX_PAGE_SIZE or (total is not None and current_offset + len(rows) >= total):
+                break
+            current_offset += len(rows)
+        return pd.DataFrame(all_rows)
+
     def _request_page(
         self,
         path: str,
         *,
-        params: list[tuple[str, str]] | None = None,
-        exact_count: bool = False,
-    ) -> IndecResponse:
+        params: Iterable[tuple[str, str]],
+        exact_count: bool,
+    ) -> tuple[list[dict[str, Any]], int | None]:
         if not self.token:
             raise IndecAuthError(
-                "No se configuró un token JWT. Páselo como IndecClient(token='...') o defina INDEC_API_TOKEN / API_KEY.",
-                status_code=401,
+                "No se configuró un token JWT. Páselo como IndecClient(token='...') o defina INDEC_API_TOKEN."
             )
-        clean_path = f"/{path.lstrip('/')}"
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
-            "User-Agent": "pyindec/0.1.0",
+            "User-Agent": "pyindec/0.2.0",
         }
         if exact_count:
             headers["Prefer"] = "count=exact"
 
-        resp = self._session.get(f"{self.base_url}{clean_path}", params=params or [], headers=headers, timeout=self.timeout)
+        resp = self._session.get(
+            f"{self.base_url}{path}",
+            params=list(params),
+            headers=headers,
+            timeout=self.timeout,
+        )
         if not (200 <= resp.status_code < 300):
             self._raise_error(resp)
 
         data = resp.json() if resp.content else []
-        if not isinstance(data, list):
-            data = [data]
+        rows = data if isinstance(data, list) else [data]
         cr = resp.headers.get("Content-Range") or resp.headers.get("content-range")
-        r_start, r_end, total = parse_content_range(cr)
-        return IndecResponse(data, clean_path, resp.status_code, cr, r_start, r_end, total, 1)
+        return rows, _parse_total_count(cr)
 
     @staticmethod
     def _raise_error(resp: requests.Response) -> None:
         msg = f"Error HTTP {resp.status_code} al consultar {resp.url}"
-        code = details = hint = payload = None
+        code = details = hint = None
         try:
             payload = resp.json()
             if isinstance(payload, dict):
@@ -143,85 +222,87 @@ class IndecClient:
         except ValueError:
             if text := (resp.text or "").strip():
                 msg = text[:500]
-        exc_cls = _ERROR_MAP.get(resp.status_code, IndecAPIError)
-        raise exc_cls(msg, status_code=resp.status_code, code=code, details=details, hint=hint, payload=payload)
+        if resp.status_code == 401:
+            raise IndecAuthError(msg)
+        raise IndecAPIError(msg, status_code=resp.status_code, code=code, details=details, hint=hint)
 
-    def endpoints(self, *, as_dataframe: bool = True) -> pd.DataFrame | list[EndpointInfo]:
-        return list_endpoints(as_dataframe=as_dataframe)
 
-    def describe(self, endpoint: str, *, as_dataframe: bool = True) -> pd.DataFrame | EndpointInfo:
-        return describe_endpoint(endpoint, as_dataframe=as_dataframe)
+class _EndpointGetter:
+    """Interfaz invocable ``client.get(...)`` con atajos cortos ``client.get.<endpoint>(...)``."""
 
-    def query(self, endpoint: str) -> QueryBuilder:
-        return QueryBuilder(self, endpoint)
+    __slots__ = ("_client",)
 
-    table = from_ = query
+    def __init__(self, client: IndecClient) -> None:
+        self._client = client
 
-    def get(
+    def __call__(
         self,
         endpoint: str,
         *,
-        select: str | Iterable[str] | None = None,
-        order: str | Iterable[str] | None = None,
         limit: int | None = None,
-        offset: int | None = None,
-        fetch_all: bool = False,
-        as_dataframe: bool = True,
-        include_count: bool = False,
-        return_response: bool = False,
-        **filters: FilterValue,
-    ) -> pd.DataFrame | list[dict[str, Any]] | IndecResponse:
-        qb = self.query(endpoint)
-        if select is not None:
-            qb.select(select)
-        if order is not None:
-            qb.order(order)
-        if limit is not None:
-            qb.limit(limit)
-        if offset is not None:
-            qb.offset(offset)
-        if include_count:
-            qb.count(True)
-        if filters:
-            qb.where(**filters)
-        resp = qb.execute(fetch_all=fetch_all, include_count=True if include_count else None)
-        return resp if return_response else (resp.df if as_dataframe else resp.data)
+        offset: int = 0,
+        **filters: Any,
+    ) -> pd.DataFrame:
+        """Consulta un endpoint del INDEC por nombre/alias y devuelve un ``DataFrame``.
 
-    # Métodos dedicados para los 19 endpoints oficiales y sus alias cortos
-    def ipi_manufacturero(self, **kw: Any) -> Any: return self.get("ipi_manufacturero", **kw)
-    def ipi_minero(self, **kw: Any) -> Any: return self.get("ipi_minero", **kw)
-    def estimaciones_poblacion_departamento_2022_2035(self, **kw: Any) -> Any: return self.get("estimaciones_poblacion_departamento_2022_2035", **kw)
-    def proyecciones_poblacion_jurisdiccion_2022_2040(self, **kw: Any) -> Any: return self.get("proyecciones_poblacion_jurisdiccion_2022_2040", **kw)
-    def proyecciones_poblacion_nacional_2022_2040(self, **kw: Any) -> Any: return self.get("proyecciones_poblacion_nacional_2022_2040", **kw)
-    def ipc_nacional(self, **kw: Any) -> Any: return self.get("ipc_nacional", **kw)
-    def valorizacion_canastas_cba_cbt(self, **kw: Any) -> Any: return self.get("valorizacion_canastas_cba_cbt", **kw)
-    def indice_salarios(self, **kw: Any) -> Any: return self.get("indice_salarios", **kw)
-    def icc_precios_construccion(self, **kw: Any) -> Any: return self.get("icc_precios_construccion", **kw)
-    def redeterminacion_precios_contratos_obras_publicas(self, **kw: Any) -> Any: return self.get("redeterminacion_precios_contratos_obras_publicas", **kw)
-    def sipm_precios_mayoristas(self, **kw: Any) -> Any: return self.get("sipm_precios_mayoristas", **kw)
-    def estimador_mensual_de_actividad_economica_nivel_general(self, **kw: Any) -> Any: return self.get("estimador-mensual-de-actividad-economica-nivel-general", **kw)
-    def estimador_mensual_de_actividad_economica_sectores(self, **kw: Any) -> Any: return self.get("estimador-mensual-de-actividad-economica-sectores", **kw)
-    def pobreza_eph(self, **kw: Any) -> Any: return self.get("pobreza_eph", **kw)
-    def mercado_trabajo_eph(self, **kw: Any) -> Any: return self.get("mercado_trabajo_eph", **kw)
-    def canasta_crianza(self, **kw: Any) -> Any: return self.get("canasta-crianza", **kw)
-    def comercio_exterior_nomenclaturas(self, **kw: Any) -> Any: return self.get("comercio_exterior_nomenclaturas", **kw)
-    def comercio_exterior_exportacion_bienes(self, **kw: Any) -> Any: return self.get("comercio_exterior_exportacion_bienes", **kw)
-    def comercio_exterior_importacion_bienes(self, **kw: Any) -> Any: return self.get("comercio_exterior_importacion_bienes", **kw)
+        Si ``limit`` es ``None`` (por defecto), pagina automáticamente todas las
+        filas que coincidan. Si se indica ``limit`` (1..1000), trae una página.
+        """
+        return self._client._fetch(endpoint, limit=limit, offset=offset, **filters)
 
-    # Alias cortos
-    poblacion_departamento = estimaciones_poblacion_departamento_2022_2035
-    poblacion_jurisdiccion = proyecciones_poblacion_jurisdiccion_2022_2040
-    poblacion_nacional = proyecciones_poblacion_nacional_2022_2040
-    ipc = ipc_nacional
-    canastas_cba_cbt = valorizacion_canastas_cba_cbt
-    salarios = indice_salarios
-    icc = icc_precios_construccion
-    obras_publicas = redeterminacion_precios_contratos_obras_publicas
-    sipm = precios_mayoristas = sipm_precios_mayoristas
-    emae = emae_nivel_general = estimador_mensual_de_actividad_economica_nivel_general
-    emae_sectores = estimador_mensual_de_actividad_economica_sectores
-    pobreza = pobreza_eph
-    mercado_trabajo = mercado_trabajo_eph
-    comex_nomenclaturas = comercio_exterior_nomenclaturas
-    exportaciones = comex_exportaciones = comercio_exterior_exportacion_bienes
-    importaciones = comex_importaciones = comercio_exterior_importacion_bienes
+    def ipi_manufacturero(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("ipi_manufacturero", limit=limit, offset=offset, **filters)
+
+    def ipi_minero(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("ipi_minero", limit=limit, offset=offset, **filters)
+
+    def poblacion_departamento(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("estimaciones_poblacion_departamento_2022_2035", limit=limit, offset=offset, **filters)
+
+    def poblacion_jurisdiccion(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("proyecciones_poblacion_jurisdiccion_2022_2040", limit=limit, offset=offset, **filters)
+
+    def poblacion_nacional(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("proyecciones_poblacion_nacional_2022_2040", limit=limit, offset=offset, **filters)
+
+    def ipc(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("ipc_nacional", limit=limit, offset=offset, **filters)
+
+    def canastas_cba_cbt(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("valorizacion_canastas_cba_cbt", limit=limit, offset=offset, **filters)
+
+    def salarios(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("indice_salarios", limit=limit, offset=offset, **filters)
+
+    def icc(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("icc_precios_construccion", limit=limit, offset=offset, **filters)
+
+    def obras_publicas(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("redeterminacion_precios_contratos_obras_publicas", limit=limit, offset=offset, **filters)
+
+    def sipm(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("sipm_precios_mayoristas", limit=limit, offset=offset, **filters)
+
+    def emae(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("estimador-mensual-de-actividad-economica-nivel-general", limit=limit, offset=offset, **filters)
+
+    def emae_sectores(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("estimador-mensual-de-actividad-economica-sectores", limit=limit, offset=offset, **filters)
+
+    def pobreza(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("pobreza_eph", limit=limit, offset=offset, **filters)
+
+    def mercado_trabajo(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("mercado_trabajo_eph", limit=limit, offset=offset, **filters)
+
+    def canasta_crianza(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("canasta-crianza", limit=limit, offset=offset, **filters)
+
+    def comex_nomenclaturas(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("comercio_exterior_nomenclaturas", limit=limit, offset=offset, **filters)
+
+    def exportaciones(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("comercio_exterior_exportacion_bienes", limit=limit, offset=offset, **filters)
+
+    def importaciones(self, *, limit: int | None = None, offset: int = 0, **filters: Any) -> pd.DataFrame:
+        return self("comercio_exterior_importacion_bienes", limit=limit, offset=offset, **filters)
