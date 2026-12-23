@@ -170,9 +170,9 @@ class TestPyIndec(unittest.TestCase):
         self.assertIn(("limit", "500"), self.session.get.call_args_list[1][1]["params"])
         self.assertIn(("offset", "1000"), self.session.get.call_args_list[1][1]["params"])
 
-    def test_all_19_get_methods_and_aliases_dispatch_correctly(self) -> None:
+    def test_all_21_get_methods_and_aliases_dispatch_correctly(self) -> None:
         self.session.get.return_value = _mock_response([{"ok": 1}])
-        self.assertEqual(len(ENDPOINTS), 19)
+        self.assertEqual(len(ENDPOINTS), 21)
 
         for raw_name, info in ENDPOINTS.items():
             method = getattr(self.client, f"get_{info.short_name}")
@@ -195,6 +195,10 @@ class TestPyIndec(unittest.TestCase):
         )
 
     def test_input_validation_boundaries(self) -> None:
+        with self.assertRaises(ValueError):
+            self.client.get("   ")
+        with self.assertRaises(ValueError):
+            self.client.count("")
         with self.assertRaises(ValueError):
             self.client.get_ipc(limit=0)
         with self.assertRaises(ValueError):
@@ -222,13 +226,13 @@ class TestPyIndec(unittest.TestCase):
     def test_list_endpoints(self) -> None:
         df = list_endpoints()
         self.assertIsInstance(df, pd.DataFrame)
-        self.assertEqual(len(df), 19)
+        self.assertEqual(len(df), 21)
         self.assertEqual(
             list(df.columns),
             ["metodo", "endpoint", "frecuencia", "resumen", "columnas", "metodologia_url"],
         )
-        self.assertEqual(len(self.client.endpoints()), 19)
-        self.assertEqual((df["frecuencia"] == "mensual").sum(), 13)
+        self.assertEqual(len(self.client.endpoints()), 21)
+        self.assertEqual((df["frecuencia"] == "mensual").sum(), 15)
 
 
 if __name__ == "__main__":

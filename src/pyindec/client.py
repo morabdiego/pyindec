@@ -151,13 +151,19 @@ class IndecClient:
         self.close()
 
     def endpoints(self) -> pd.DataFrame:
-        """Lista los 19 endpoints oficiales disponibles."""
+        """Lista los 21 endpoints oficiales disponibles."""
         return list_endpoints()
+
+    def _resolve_path(self, endpoint: str) -> tuple[str, EndpointInfo | None]:
+        cleaned = endpoint.strip()
+        if not cleaned:
+            raise ValueError("'endpoint' no puede estar vacío.")
+        info = resolve_endpoint(cleaned)
+        return (info.path if info else f"/{cleaned.lstrip('/')}"), info
 
     def count(self, endpoint: str, **filters: Any) -> int:
         """Devuelve la cantidad total de filas que cumplen el filtro sin descargar la tabla."""
-        info = resolve_endpoint(endpoint)
-        path = info.path if info else f"/{endpoint.strip().lstrip('/')}"
+        path, info = self._resolve_path(endpoint)
         params = _build_params(info, filters, limit=1, offset=0, paginate=False)
         rows, total = self._request_page(path, params=params, exact_count=True)
         return total if total is not None else len(rows)
@@ -187,8 +193,7 @@ class IndecClient:
         if not all_pages and limit is not None and limit < 1:
             raise ValueError(f"'limit' debe ser mayor o igual a 1 ({limit}).")
 
-        info = resolve_endpoint(endpoint)
-        path = info.path if info else f"/{endpoint.strip().lstrip('/')}"
+        path, info = self._resolve_path(endpoint)
         target = None if (all_pages or limit is None) else limit
 
         if target is not None and target <= MAX_PAGE_SIZE:
@@ -196,6 +201,19 @@ class IndecClient:
             rows, _ = self._request_page(path, params=params, exact_count=False)
             return pd.DataFrame(rows)
 
+        rows = self._paginate(path, info, filters, target=target, offset=offset, select=select)
+        return pd.DataFrame(rows)
+
+    def _paginate(
+        self,
+        path: str,
+        info: EndpointInfo | None,
+        filters: dict[str, Any],
+        *,
+        target: int | None,
+        offset: int,
+        select: str | Iterable[str] | None,
+    ) -> list[dict[str, Any]]:
         all_rows: list[dict[str, Any]] = []
         current_offset = offset
         total: int | None = None
@@ -214,9 +232,14 @@ class IndecClient:
             if len(rows) < chunk or (total is not None and current_offset + len(rows) >= total):
                 break
             current_offset += len(rows)
-        return pd.DataFrame(all_rows)
+        return all_rows
 
-    # Métodos cortos para los 19 endpoints oficiales
+    # Métodos cortos para los 21 endpoints oficiales
+    def get_electrodomesticos(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("encuesta_electrodomesticos", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_etn_comercio(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("etn_comercio", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
     def get_ipi_manufacturero(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
         return self.get("ipi_manufacturero", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
 
@@ -288,7 +311,7 @@ class IndecClient:
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
-            "User-Agent": "pyindec/0.2.1",
+            "User-Agent": "pyindec/0.3.0",
         }
         if exact_count:
             headers["Prefer"] = "count=exact"

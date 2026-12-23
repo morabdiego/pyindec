@@ -1,4 +1,4 @@
-"""Catálogo compacto de los 19 endpoints oficiales de la API del INDEC."""
+"""Catálogo compacto de los 21 endpoints oficiales de la API del INDEC."""
 
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ class EndpointInfo:
 
 
 _RAW_CATALOG: tuple[tuple[str, str, str, str, tuple[str, ...], tuple[str, ...], str | None, str], ...] = (
+    ("encuesta_electrodomesticos", "electrodomesticos", "mensual", "Encuesta de Electrodomésticos y Artículos para el Hogar", (), ("cuadro_web", "periodo", "tipo_de_indicador", "tipo_de_indicador_descripcion", "area_geografica_nom", "tipo_de_precios", "grupo_de_articulos", "articulo", "canal_de_venta", "medio_de_pago", "unidad_de_medida"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_electro_2018.pdf", "cuadro_web periodo anio mes tipo_de_indicador tipo_de_indicador_descripcion area_geografica_nom tipo_de_precios grupo_de_articulos articulo canal_de_venta medio_de_pago unidad_de_medida valor"),
+    ("etn_comercio", "etn_comercio", "mensual", "Encuesta de Tendencia de Negocios. Comercio", ("tendencia_negocios", "confianza_empresarial"), ("cuadro_web", "periodo", "periodo_referencia", "tipo_de_indicador", "tipo_de_indicador_descripcion", "sector_encuestado", "pregunta_respondida", "respuesta_seleccionada", "unidad_de_medida"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_etn_sam.pdf", "cuadro_web periodo anio mes periodo_referencia tipo_de_indicador tipo_de_indicador_descripcion sector_encuestado pregunta_respondida respuesta_seleccionada unidad_de_medida valor"),
     ("ipi_manufacturero", "ipi_manufacturero", "mensual", "Índice de producción industrial manufacturero", ("manufacturero",), ("periodo", "indicador", "cuadro_web", "codigo_CLaNAE_2004", "descripcion", "serie", "tipo_de_indicador"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_ipi_manufacturero_2019.pdf", "periodo anio mes indicador cuadro_web codigo_CLaNAE_2004 descripcion serie tipo_de_indicador unidad_de_medida valor"),
     ("ipi_minero", "ipi_minero", "mensual", "Índice de producción industrial minero", ("minero",), ("periodo", "anio", "mes", "indicador", "cuadro_web", "codigo_ClaNAE_2010", "codigo_CPC_2_1", "serie", "descripcion", "tipo_de_indicador", "unidad_de_medida"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_ipi_minero.pdf", "periodo anio mes indicador cuadro_web codigo_ClaNAE_2010 codigo_CPC_2_1 serie descripcion tipo_de_indicador unidad_de_medida valor"),
     ("estimaciones_poblacion_departamento_2022_2035", "poblacion_departamento", "anual", "Estimaciones de población por departamento y sexo", (), ("departamento_cod", "sexo_cod", "fecha"), "https://www.indec.gob.ar/ftp/cuadros/publicaciones/estimaciones_departamentos_2022_2035.pdf", "jurisdiccion_cod jurisdiccion_nom departamento_cod departamento_nom rmba sexo_cod sexo_nom poblacion fecha"),
@@ -73,7 +75,7 @@ def resolve_endpoint(endpoint: str) -> EndpointInfo | None:
 
 
 def list_endpoints() -> pd.DataFrame:
-    """Devuelve un DataFrame con los 19 endpoints oficiales, frecuencia y método corto."""
+    """Devuelve un DataFrame con los 21 endpoints oficiales, frecuencia y método corto."""
     return pd.DataFrame(
         [
             {

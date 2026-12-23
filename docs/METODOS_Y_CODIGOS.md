@@ -2,7 +2,7 @@
 
 Desarrollado por [@morabdiego](https://github.com/morabdiego) · Contacto: [morabdiego@gmail.com](mailto:morabdiego@gmail.com)
 
-Esta guía documenta cada uno de los **19 métodos cortos** `client.get_<endpoint>(...)`, su frecuencia (mensual, trimestral, semestral, anual o referencia), las columnas por las que se puede filtrar, los **códigos y clasificadores internos que utiliza el INDEC** y los enlaces oficiales a las metodologías.
+Esta guía documenta cada uno de los **21 métodos cortos** `client.get_<endpoint>(...)`, su frecuencia (mensual, trimestral, semestral, anual o referencia), las columnas por las que se puede filtrar, los **códigos y clasificadores internos que utiliza el INDEC** y los enlaces oficiales a las metodologías.
 
 > **Paginación, `select`, `count` y datos reales:** por defecto cada llamada trae hasta 1.000 filas (`limit=1000`). Podés usar `client.count("ipc", anio=2025)` para ver cuántas filas devuelve una consulta antes de bajarla, `select=[...]` para traer solo las columnas necesarias y `all_pages=True` (o `limit > 1000`) para paginar todas las páginas (ej. un mes completo de `ipc` tiene ~2.048 filas; un mes de `exportaciones` ~1.684; toda la serie de `emae` ~1.638). Además, la API incluye columnas auxiliares `*_null` (como `valor_null`) que guardan el signo convencional del INDEC (`"///"`, `"..."`, `"s"`, etc.) cuando el valor numérico es nulo.
 
@@ -10,12 +10,12 @@ Esta guía documenta cada uno de los **19 métodos cortos** `client.get_<endpoin
 
 ## Cómo inspeccionar columnas y códigos desde Python
 
-Antes de consultar cualquier tabla, podés ver los 19 métodos, sus columnas y enlaces metodológicos sin consumir red:
+Antes de consultar cualquier tabla, podés ver los 21 métodos, sus columnas y enlaces metodológicos sin consumir red:
 
 ```python
 from pyindec import ENDPOINTS, list_endpoints
 
-# Ver los 19 métodos, endpoints, columnas y links de metodología
+# Ver los 21 métodos, endpoints, frecuencias, columnas y links de metodología
 df_catalogo = list_endpoints()
 
 # Ver las columnas de un endpoint específico
@@ -378,7 +378,47 @@ En los tres endpoints demográficos se utilizan los códigos geográficos oficia
 
 ---
 
-## 7. Signos convencionales del INDEC (`observaciones`)
+## 7. Comercio y Servicios (Electrodomésticos y Tendencia de Negocios)
+
+### 7.1 `client.get_electrodomesticos(...)`
+- **Endpoint:** `/v1/encuesta_electrodomesticos` (frecuencia mensual, desde enero 2020)
+- **Metodología oficial:** [metodologia_electro_2018.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_electro_2018.pdf) · [Nota metodológica 2023](https://www.indec.gob.ar/ftp/cuadros/economia/nota_metodologica_electrodomesticos_2023.pdf)
+- **Columnas:** `cuadro_web`, `periodo` (`AAAAMM` numérico), `anio`, `mes`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `area_geografica_nom`, `tipo_de_precios`, `grupo_de_articulos`, `articulo`, `canal_de_venta`, `medio_de_pago`, `unidad_de_medida`, `valor`, `valor_null`.
+- **Códigos y aperturas principales:**
+  - `cuadro_web`: `"1"`, `"2"`, etc. (cuadros publicados del informe)
+  - `tipo_de_indicador`: `"Cantidad"`, `"Ventas"`, `"Variación porcentual interanual"`, `"Variación porcentual acumulada interanual"`
+  - `tipo_de_precios`: `"Precios Corrientes"`, `"No corresponde"`
+  - `grupo_de_articulos`: `"Todos"`, `"Televisores, video y fotografía"`, `"Heladeras y freezers"`, `"Equipos de aire acondicionado y climatizadores"`, `"Lavarropas, secarropas y lavavajillas"`, `"Telefonía"`, `"Computación y accesorios informáticos"`, `"Cuidado personal"`, etc.
+
+```python
+# Ejemplo: ventas totales a precios corrientes en 2025
+df = client.get_electrodomesticos(anio=2025, cuadro_web="1", tipo_de_indicador="Ventas", all_pages=True)
+```
+
+---
+
+### 7.2 `client.get_etn_comercio(...)`
+- **Endpoint:** `/v1/etn_comercio` (frecuencia mensual, desde enero 2020)
+- **Metodología INDEC N° 44:** [metodologia_etn_sam.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_etn_sam.pdf)
+- **Columnas:** `cuadro_web`, `periodo` (`AAAAMM` numérico), `anio`, `mes`, `periodo_referencia`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `sector_encuestado`, `pregunta_respondida`, `respuesta_seleccionada`, `unidad_de_medida`, `valor`, `valor_null`.
+- **Códigos y aperturas principales:**
+  - `sector_encuestado`: `"Supermercados y Autoservicios Mayoristas"`
+  - `tipo_de_indicador`: `"Indicador"`, `"Porcentaje de respuesta"`
+  - `tipo_de_indicador_descripcion`: `"Indicador de Confianza Empresarial"`, `"% de respuesta"`, `"Balance"`, `"Indicador de Difusión"`
+
+```python
+# Ejemplo: serie histórica del Indicador de Confianza Empresarial (ICE)
+df = client.get_etn_comercio(
+    select=["periodo", "anio", "mes", "valor"],
+    cuadro_web="1",
+    tipo_de_indicador_descripcion="Indicador de Confianza Empresarial",
+    all_pages=True,
+)
+```
+
+---
+
+## 8. Signos convencionales del INDEC (`observaciones`)
 
 Cuando un dato numérico es `None` o tiene notas metodológicas, la columna `observaciones` (o las columnas auxiliares `*_null`, como `valor_null`) utiliza los signos convencionales del INDEC:
 

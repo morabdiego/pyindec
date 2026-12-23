@@ -28,7 +28,7 @@ client = IndecClient()  # lee INDEC_API_TOKEN / TOKEN / API_KEY del entorno o .e
 
 ## Uso básico y paginación (>1.000 filas)
 
-Cada uno de los 19 endpoints tiene un método corto `client.get_<endpoint>(...)` (y también podés usar `client.get("endpoint", ...)` para rutas dinámicas).
+Cada uno de los 21 endpoints tiene un método corto `client.get_<endpoint>(...)` (y también podés usar `client.get("endpoint", ...)` para rutas dinámicas).
 
 - **Por defecto (`limit=1000`, `all_pages=False`)**: trae hasta 1.000 filas en 1 request (evita descargas accidentales en tablas enormes como `exportaciones` con >780.000 filas o `ipc` con >235.000 filas).
 - **`all_pages=True`** (o `limit=None`): fuerza a paginar y traer **todas** las filas que cumplan el filtro, superando el límite de 1.000 por request.
@@ -41,7 +41,7 @@ from pyindec import IndecClient, list_endpoints
 
 client = IndecClient()
 
-# Ver los 19 métodos, frecuencias (mensual/trimestral/semestral/anual) y columnas
+# Ver los 21 métodos, frecuencias (mensual/trimestral/semestral/anual) y columnas
 list_endpoints()
 
 # Consultar cuántas filas tiene una query antes de descargarla
@@ -75,7 +75,7 @@ df_alimentos = df_ipc_ene[df_ipc_ene["descripcion"].str.contains("alimentos", ca
 
 ### Filtros soportados
 
-Los filtros por `**kwargs` están pensados para acotar el volumen en el servidor antes de descargar (especialmente por `anio`, `mes` o `periodo` en las 13 series mensuales):
+Los filtros por `**kwargs` están pensados para acotar el volumen en el servidor antes de descargar (especialmente por `anio`, `mes` o `periodo` en las 15 series mensuales):
 
 | Ejemplo | Envía a PostgREST | Uso |
 |---|---|---|
@@ -92,6 +92,8 @@ Los filtros por `**kwargs` están pensados para acotar el volumen en el servidor
 
 | Método | Frecuencia | Endpoint en `/v1` | Metodología oficial |
 |---|---|---|---|
+| `client.get_electrodomesticos()` | mensual | `/encuesta_electrodomesticos` | [Metodología Electrodomésticos](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_electro_2018.pdf) |
+| `client.get_etn_comercio()` | mensual | `/etn_comercio` | [Metodología N° 44 (ETN)](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_etn_sam.pdf) |
 | `client.get_ipc()` | mensual | `/ipc_nacional` | [Metodología N° 32](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_ipc_nacional_2019.pdf) |
 | `client.get_canastas_cba_cbt()` | mensual | `/valorizacion_canastas_cba_cbt` | [Metodología N° 22](https://www.indec.gob.ar/ftp/cuadros/sociedad/EPH_metodologia_22_pobreza.pdf) |
 | `client.get_emae()` | mensual | `/estimador-mensual-de-actividad-economica-nivel-general` | [Metodología N° 20](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_emae_ago_16.pdf) |
