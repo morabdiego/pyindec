@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import pandas as pd
 import requests
 
+import pyindec
 from pyindec import (
     ENDPOINTS,
     IndecAPIError,
@@ -170,9 +171,9 @@ class TestPyIndec(unittest.TestCase):
         self.assertIn(("limit", "500"), self.session.get.call_args_list[1][1]["params"])
         self.assertIn(("offset", "1000"), self.session.get.call_args_list[1][1]["params"])
 
-    def test_all_21_get_methods_and_aliases_dispatch_correctly(self) -> None:
+    def test_all_24_get_methods_and_aliases_dispatch_correctly(self) -> None:
         self.session.get.return_value = _mock_response([{"ok": 1}])
-        self.assertEqual(len(ENDPOINTS), 21)
+        self.assertEqual(len(ENDPOINTS), 24)
 
         for raw_name, info in ENDPOINTS.items():
             method = getattr(self.client, f"get_{info.short_name}")
@@ -184,6 +185,28 @@ class TestPyIndec(unittest.TestCase):
                 df = self.client.get(alias, limit=1)
                 self.assertEqual(len(df), 1)
                 self.assertEqual(self.session.get.call_args[0][0], f"https://api.indec.gob.ar/v1/{raw_name}")
+
+    def test_new_comercio_endpoints_methods_and_pagination_keys(self) -> None:
+        self.session.get.return_value = _mock_response([{"ok": 1}])
+
+        for method_name, expected_path in (
+            ("get_autoservicios", "/encuesta_autoservicios"),
+            ("get_centros_compras", "/centros_compras"),
+            ("get_supermercados", "/encuesta_supermercados"),
+        ):
+            getattr(self.client, method_name)(limit=1)
+            self.assertEqual(self.session.get.call_args[0][0], f"https://api.indec.gob.ar/v1{expected_path}")
+
+        self.assertIn("tipo_de_comprobante", ENDPOINTS["encuesta_autoservicios"].pagination_key)
+        self.assertIn("rubro", ENDPOINTS["centros_compras"].pagination_key)
+        self.assertIn("jurisdiccion_cod", ENDPOINTS["encuesta_supermercados"].columns)
+
+    def test_user_agent_matches_package_version(self) -> None:
+        self.session.get.return_value = _mock_response([{"ok": 1}])
+        self.client.get_ipc(limit=1)
+        headers = self.session.get.call_args[1]["headers"]
+        self.assertEqual(pyindec.__version__, "0.4.0")
+        self.assertEqual(headers["User-Agent"], f"pyindec/{pyindec.__version__}")
 
     def test_unlisted_endpoint_passthrough(self) -> None:
         self.session.get.return_value = _mock_response([{"x": 1}])
@@ -226,13 +249,13 @@ class TestPyIndec(unittest.TestCase):
     def test_list_endpoints(self) -> None:
         df = list_endpoints()
         self.assertIsInstance(df, pd.DataFrame)
-        self.assertEqual(len(df), 21)
+        self.assertEqual(len(df), 24)
         self.assertEqual(
             list(df.columns),
             ["metodo", "endpoint", "frecuencia", "resumen", "columnas", "metodologia_url"],
         )
-        self.assertEqual(len(self.client.endpoints()), 21)
-        self.assertEqual((df["frecuencia"] == "mensual").sum(), 15)
+        self.assertEqual(len(self.client.endpoints()), 24)
+        self.assertEqual((df["frecuencia"] == "mensual").sum(), 18)
 
 
 if __name__ == "__main__":

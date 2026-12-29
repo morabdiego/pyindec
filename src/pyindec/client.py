@@ -13,6 +13,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
+from ._version import __version__
 from .catalog import EndpointInfo, list_endpoints, resolve_endpoint
 from .exceptions import IndecAPIError, IndecAuthError
 
@@ -151,7 +152,7 @@ class IndecClient:
         self.close()
 
     def endpoints(self) -> pd.DataFrame:
-        """Lista los 21 endpoints oficiales disponibles."""
+        """Lista los 24 endpoints oficiales disponibles."""
         return list_endpoints()
 
     def _resolve_path(self, endpoint: str) -> tuple[str, EndpointInfo | None]:
@@ -234,12 +235,22 @@ class IndecClient:
             current_offset += len(rows)
         return all_rows
 
-    # Métodos cortos para los 21 endpoints oficiales
+    # Métodos cortos para los 24 endpoints oficiales
+    def get_autoservicios(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("encuesta_autoservicios", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
+    def get_centros_compras(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("centros_compras", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
     def get_electrodomesticos(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
         return self.get("encuesta_electrodomesticos", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
 
+    def get_supermercados(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
+        return self.get("encuesta_supermercados", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
     def get_etn_comercio(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
         return self.get("etn_comercio", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
+
     def get_ipi_manufacturero(self, *, select: str | Iterable[str] | None = None, limit: int | None = MAX_PAGE_SIZE, offset: int = 0, all_pages: bool = False, **filters: Any) -> pd.DataFrame:
         return self.get("ipi_manufacturero", select=select, limit=limit, offset=offset, all_pages=all_pages, **filters)
 
@@ -311,7 +322,7 @@ class IndecClient:
         headers = {
             "Authorization": f"Bearer {self.token}",
             "Accept": "application/json",
-            "User-Agent": "pyindec/0.3.0",
+            "User-Agent": f"pyindec/{__version__}",
         }
         if exact_count:
             headers["Prefer"] = "count=exact"

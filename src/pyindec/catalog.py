@@ -1,4 +1,4 @@
-"""Catálogo compacto de los 21 endpoints oficiales de la API del INDEC."""
+"""Catálogo compacto de los 24 endpoints oficiales de la API del INDEC."""
 
 from __future__ import annotations
 
@@ -23,7 +23,10 @@ class EndpointInfo:
 
 
 _RAW_CATALOG: tuple[tuple[str, str, str, str, tuple[str, ...], tuple[str, ...], str | None, str], ...] = (
+    ("encuesta_autoservicios", "autoservicios", "mensual", "Encuesta de Autoservicios Mayoristas", ("autoservicios_mayoristas",), ("cuadro_web", "periodo", "tipo_de_indicador", "tipo_de_indicador_descripcion", "area_geografica_nom", "serie", "tipo_de_precios", "grupo_de_articulos", "canal_de_venta", "medio_de_pago", "tipo_de_comprobante", "unidad_de_medida"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia30_supermercados_mayoristas.pdf", "cuadro_web periodo anio mes tipo_de_indicador tipo_de_indicador_descripcion area_geografica_nom serie tipo_de_precios grupo_de_articulos canal_de_venta medio_de_pago tipo_de_comprobante unidad_de_medida valor"),
+    ("centros_compras", "centros_compras", "mensual", "Encuesta de Centros de Compras", ("shoppings", "encuesta_centros_compras"), ("cuadro_web", "periodo", "tipo_de_indicador", "tipo_de_indicador_descripcion", "area_geografica_nom", "serie", "tipo_de_precios", "rubro", "unidad_de_medida"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_centros_compras.pdf", "cuadro_web periodo anio mes tipo_de_indicador tipo_de_indicador_descripcion area_geografica_nom serie tipo_de_precios rubro unidad_de_medida valor"),
     ("encuesta_electrodomesticos", "electrodomesticos", "mensual", "Encuesta de Electrodomésticos y Artículos para el Hogar", (), ("cuadro_web", "periodo", "tipo_de_indicador", "tipo_de_indicador_descripcion", "area_geografica_nom", "tipo_de_precios", "grupo_de_articulos", "articulo", "canal_de_venta", "medio_de_pago", "unidad_de_medida"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_electro_2018.pdf", "cuadro_web periodo anio mes tipo_de_indicador tipo_de_indicador_descripcion area_geografica_nom tipo_de_precios grupo_de_articulos articulo canal_de_venta medio_de_pago unidad_de_medida valor"),
+    ("encuesta_supermercados", "supermercados", "mensual", "Encuesta de Supermercados", (), ("cuadro_web", "periodo", "tipo_de_indicador", "tipo_de_indicador_descripcion", "jurisdiccion_nom", "serie", "tipo_de_precios", "grupo_de_articulos", "canal_de_venta", "medio_de_pago", "unidad_de_medida"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia30_supermercados_mayoristas.pdf", "cuadro_web periodo anio mes tipo_de_indicador tipo_de_indicador_descripcion jurisdiccion_nom jurisdiccion_cod serie tipo_de_precios grupo_de_articulos canal_de_venta medio_de_pago unidad_de_medida valor"),
     ("etn_comercio", "etn_comercio", "mensual", "Encuesta de Tendencia de Negocios. Comercio", ("tendencia_negocios", "confianza_empresarial"), ("cuadro_web", "periodo", "periodo_referencia", "tipo_de_indicador", "tipo_de_indicador_descripcion", "sector_encuestado", "pregunta_respondida", "respuesta_seleccionada", "unidad_de_medida"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_etn_sam.pdf", "cuadro_web periodo anio mes periodo_referencia tipo_de_indicador tipo_de_indicador_descripcion sector_encuestado pregunta_respondida respuesta_seleccionada unidad_de_medida valor"),
     ("ipi_manufacturero", "ipi_manufacturero", "mensual", "Índice de producción industrial manufacturero", ("manufacturero",), ("periodo", "indicador", "cuadro_web", "codigo_CLaNAE_2004", "descripcion", "serie", "tipo_de_indicador"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_ipi_manufacturero_2019.pdf", "periodo anio mes indicador cuadro_web codigo_CLaNAE_2004 descripcion serie tipo_de_indicador unidad_de_medida valor"),
     ("ipi_minero", "ipi_minero", "mensual", "Índice de producción industrial minero", ("minero",), ("periodo", "anio", "mes", "indicador", "cuadro_web", "codigo_ClaNAE_2010", "codigo_CPC_2_1", "serie", "descripcion", "tipo_de_indicador", "unidad_de_medida"), "https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_ipi_minero.pdf", "periodo anio mes indicador cuadro_web codigo_ClaNAE_2010 codigo_CPC_2_1 serie descripcion tipo_de_indicador unidad_de_medida valor"),
@@ -75,7 +78,7 @@ def resolve_endpoint(endpoint: str) -> EndpointInfo | None:
 
 
 def list_endpoints() -> pd.DataFrame:
-    """Devuelve un DataFrame con los 21 endpoints oficiales, frecuencia y método corto."""
+    """Devuelve un DataFrame con los 24 endpoints oficiales, frecuencia y método corto."""
     return pd.DataFrame(
         [
             {

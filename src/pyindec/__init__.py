@@ -1,10 +1,10 @@
 """pyindec — Cliente simple en Python para el Catálogo API-INDEC."""
 
+from ._version import __version__
 from .catalog import ENDPOINTS, EndpointInfo, list_endpoints
 from .client import IndecClient
 from .exceptions import IndecAPIError, IndecAuthError, IndecError
 
-__version__ = "0.3.0"
 __all__ = [
     "ENDPOINTS",
     "EndpointInfo",
