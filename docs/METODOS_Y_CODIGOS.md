@@ -2,7 +2,7 @@
 
 Desarrollado por [@morabdiego](https://github.com/morabdiego) · Contacto: [morabdiego@gmail.com](mailto:morabdiego@gmail.com)
 
-Esta guía documenta cada uno de los **21 métodos cortos** `client.get_<endpoint>(...)`, su frecuencia (mensual, trimestral, semestral, anual o referencia), las columnas por las que se puede filtrar, los **códigos y clasificadores internos que utiliza el INDEC** y los enlaces oficiales a las metodologías.
+Esta guía documenta cada uno de los **24 métodos cortos** `client.get_<endpoint>(...)`, su frecuencia (mensual, trimestral, semestral, anual o referencia), las columnas por las que se puede filtrar, los **códigos y clasificadores internos que utiliza el INDEC** y los enlaces oficiales a las metodologías.
 
 > **Paginación, `select`, `count` y datos reales:** por defecto cada llamada trae hasta 1.000 filas (`limit=1000`). Podés usar `client.count("ipc", anio=2025)` para ver cuántas filas devuelve una consulta antes de bajarla, `select=[...]` para traer solo las columnas necesarias y `all_pages=True` (o `limit > 1000`) para paginar todas las páginas (ej. un mes completo de `ipc` tiene ~2.048 filas; un mes de `exportaciones` ~1.684; toda la serie de `emae` ~1.638). Además, la API incluye columnas auxiliares `*_null` (como `valor_null`) que guardan el signo convencional del INDEC (`"///"`, `"..."`, `"s"`, etc.) cuando el valor numérico es nulo.
 
@@ -10,12 +10,12 @@ Esta guía documenta cada uno de los **21 métodos cortos** `client.get_<endpoin
 
 ## Cómo inspeccionar columnas y códigos desde Python
 
-Antes de consultar cualquier tabla, podés ver los 21 métodos, sus columnas y enlaces metodológicos sin consumir red:
+Antes de consultar cualquier tabla, podés ver los 24 métodos, sus columnas y enlaces metodológicos sin consumir red:
 
 ```python
 from pyindec import ENDPOINTS, list_endpoints
 
-# Ver los 21 métodos, endpoints, frecuencias, columnas y links de metodología
+# Ver los 24 métodos, endpoints, frecuencias, columnas y links de metodología
 df_catalogo = list_endpoints()
 
 # Ver las columnas de un endpoint específico
@@ -378,7 +378,7 @@ En los tres endpoints demográficos se utilizan los códigos geográficos oficia
 
 ---
 
-## 7. Comercio y Servicios (Electrodomésticos y Tendencia de Negocios)
+## 7. Comercio y Servicios (Supermercados, Autoservicios, Centros de Compras, Electrodomésticos y Tendencia de Negocios)
 
 ### 7.1 `client.get_electrodomesticos(...)`
 - **Endpoint:** `/v1/encuesta_electrodomesticos` (frecuencia mensual, desde enero 2020)
@@ -414,6 +414,54 @@ df = client.get_etn_comercio(
     tipo_de_indicador_descripcion="Indicador de Confianza Empresarial",
     all_pages=True,
 )
+```
+
+---
+
+### 7.3 `client.get_supermercados(...)`
+- **Endpoint:** `/v1/encuesta_supermercados` (frecuencia mensual, desde enero 2017, cobertura nacional y jurisdiccional)
+- **Metodología INDEC N° 30:** [metodologia30_supermercados_mayoristas.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia30_supermercados_mayoristas.pdf) · [Nota metodológica 2025](https://www.indec.gob.ar/ftp/cuadros/economia/nota_metodologica_supermercados.pdf)
+- **Columnas:** `cuadro_web`, `periodo` (`AAAAMM` numérico), `anio`, `mes`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `jurisdiccion_nom`, `jurisdiccion_cod`, `serie`, `tipo_de_precios`, `grupo_de_articulos`, `canal_de_venta`, `medio_de_pago`, `unidad_de_medida`, `valor`, `valor_null`.
+- **Códigos y aperturas principales:**
+  - `serie`: `"original"`, `"desestacionalizada"`, `"tendencia-ciclo"`, `"cantidad"`, `"ventas"`
+  - `tipo_de_precios`: `"constantes"`, `"corrientes"`, `"implícitos"` o `"No aplica"` (cantidades)
+  - `jurisdiccion_cod`: código geográfico INDEC de 2 dígitos (ver sección 6)
+  - `grupo_de_articulos`: desagregación según clasificador COICOP
+  - `canal_de_venta`: salón de ventas o en línea (`online`)
+  - `medio_de_pago`: efectivo, tarjetas de débito, tarjetas de crédito u otros medios de pago (billeteras virtuales, QR, etc.)
+
+```python
+# Ejemplo: ventas en supermercados durante 2025
+df = client.get_supermercados(anio=2025, all_pages=True)
+```
+
+---
+
+### 7.4 `client.get_autoservicios(...)`
+- **Endpoint:** `/v1/encuesta_autoservicios` (frecuencia mensual, desde enero 2017)
+- **Alias:** `"autoservicios_mayoristas"`
+- **Metodología INDEC N° 30:** [metodologia30_supermercados_mayoristas.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia30_supermercados_mayoristas.pdf) · [Nota metodológica 2025](https://www.indec.gob.ar/ftp/cuadros/economia/nota_metodologica_autoservicios_mayoristas.pdf)
+- **Columnas:** `cuadro_web`, `periodo` (`AAAAMM` numérico), `anio`, `mes`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `area_geografica_nom`, `serie`, `tipo_de_precios`, `grupo_de_articulos`, `canal_de_venta`, `medio_de_pago`, `tipo_de_comprobante`, `unidad_de_medida`, `valor`, `valor_null`.
+- **Códigos y aperturas principales:**
+  - `tipo_de_comprobante`: tipo A, tipo B o ambas
+  - `serie`, `tipo_de_precios`, `grupo_de_articulos`, `canal_de_venta`, `medio_de_pago`: mismos criterios que Supermercados.
+
+```python
+# Ejemplo: ventas en autoservicios mayoristas durante 2025
+df = client.get_autoservicios(anio=2025, all_pages=True)
+```
+
+---
+
+### 7.5 `client.get_centros_compras(...)`
+- **Endpoint:** `/v1/centros_compras` (frecuencia mensual, desde enero 2017)
+- **Alias:** `"shoppings"`, `"encuesta_centros_compras"`
+- **Metodología INDEC N° 33:** [metodologia_centros_compras.pdf](https://www.indec.gob.ar/ftp/cuadros/economia/metodologia_centros_compras.pdf)
+- **Columnas:** `cuadro_web`, `periodo` (`AAAAMM` numérico), `anio`, `mes`, `tipo_de_indicador`, `tipo_de_indicador_descripcion`, `area_geografica_nom`, `serie`, `tipo_de_precios`, `rubro`, `unidad_de_medida`, `valor`, `valor_null`.
+
+```python
+# Ejemplo: ventas en centros de compras (shoppings) durante 2025
+df = client.get_centros_compras(anio=2025, all_pages=True)
 ```
 
 ---

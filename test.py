@@ -40,18 +40,11 @@ def main() -> None:
         df_expo = client.get_exportaciones(anio=2025, mes=1, all_pages=True)
         print(f"   Exportaciones 2025-01 filas={len(df_expo)} | valor_FOB total={df_expo['valor_FOB'].sum():,.0f}")
 
-        print("\n6. Nuevos endpoints de Comercio y Servicios (electrodomésticos y ETN comercio):")
-        total_elec = client.count("electrodomesticos")
-        df_elec = client.get_electrodomesticos(anio=2025, mes=1, limit=5)
-        total_etn = client.count("etn_comercio")
-        df_etn = client.get_etn_comercio(
-            select=["periodo", "tipo_de_indicador_descripcion", "valor"],
-            cuadro_web="1",
-            anio=2025,
-            limit=5,
-        )
-        print(f"   Electrodomésticos total={total_elec} | muestra 2025-01={len(df_elec)} filas")
-        print(f"   ETN Comercio total={total_etn} | muestra cuadro 1 2025={len(df_etn)} filas")
+        print("\n6. Endpoints de Comercio y Servicios:")
+        for alias in ("autoservicios", "centros_compras", "electrodomesticos", "supermercados", "etn_comercio"):
+            total = client.count(alias)
+            sample = client.get(alias, anio=2025, limit=5)
+            print(f"   {alias}: total={total} | muestra 2025={len(sample)} filas")
 
         print("\n7. Semestral, trimestral, anual y referencia:")
         df_pob = client.get_pobreza()
